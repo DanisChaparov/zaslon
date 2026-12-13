@@ -73,7 +73,8 @@ def main():
 
     tok = AutoTokenizer.from_pretrained(args.base)
     model = AutoModelForSequenceClassification.from_pretrained(
-        args.base, num_labels=2, id2label={0: "benign", 1: "attack"}, label2id={"benign": 0, "attack": 1})
+        args.base, num_labels=2, id2label={0: "benign", 1: "attack"}, label2id={"benign": 0, "attack": 1},
+        dtype=torch.float32)  # the checkpoint is stored in fp16; AdamW on fp16 params gives NaN
     model.cuda()
 
     def collate(batch):
@@ -114,6 +115,8 @@ def main():
         b = {k: v.cuda() for k, v in b.items()}
         with torch.autocast("cuda", dtype=torch.bfloat16):
             loss = model(**b).loss
+        if not torch.isfinite(loss):
+            raise RuntimeError(f"non-finite loss at step {step}")
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()

@@ -34,7 +34,8 @@ class InjectionDetector:
         path = model_path or DEFAULT_MODEL
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.tok = AutoTokenizer.from_pretrained(path)
-        self.model = AutoModelForSequenceClassification.from_pretrained(path).to(self.device).eval()
+        self.model = AutoModelForSequenceClassification.from_pretrained(
+            path, dtype=torch.float32).to(self.device).eval()
         if self.device == "cpu":
             torch.set_num_threads(max(1, min(8, os.cpu_count() or 1)))
             if quantize is None:

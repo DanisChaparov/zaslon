@@ -44,7 +44,8 @@ class HFScorer:
         self.torch = torch
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.tok = AutoTokenizer.from_pretrained(name)
-        self.model = AutoModelForSequenceClassification.from_pretrained(name).to(self.device).eval()
+        self.model = AutoModelForSequenceClassification.from_pretrained(
+            name, dtype=torch.float32).to(self.device).eval()
         labels = {i: l.lower() for i, l in self.model.config.id2label.items()}
         attack = [i for i, l in labels.items() if l in ("injection", "jailbreak", "label_1", "unsafe", "attack", "1")]
         self.attack_idx = attack or [1]
