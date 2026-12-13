@@ -27,6 +27,8 @@ DATA = Path(__file__).parent / "data"
 def load_rows():
     rows = []
     for p in sorted(DATA.glob("*.jsonl")):
+        if p.name.endswith(".part.jsonl"):  # translation checkpoints, unlabelled
+            continue
         for line in p.open(encoding="utf-8"):
             r = json.loads(line)
             if r.get("split", "train") == "train":
