@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Песочница Заслона</title>
+<style>
+  :root {
+    --bg: #f4f1ea; --panel: #fffdf8; --ink: #1d1b17; --muted: #6b665c; --line: #e4ddcf;
+    --accent: #b8431f; --accent-ink: #ffffff; --ok: #2f7d4a; --shield: #2b4a8a; --bubble: #efe9dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14130f; --panel: #1c1a16; --ink: #ede8dd; --muted: #a39d90; --line: #302c25;
+            --accent: #e0693f; --accent-ink: #14130f; --ok: #6cc98c; --shield: #8fb0ff; --bubble: #262320; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.55 ui-serif, Georgia, "Times New Roman", serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 34px; line-height: 1.1; margin: 0 0 6px; letter-spacing: -0.02em; }
+  .lede { color: var(--muted); margin: 0 0 26px; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 15px; }
+  .levels { display: flex; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
+  .lvl { font: 600 13px ui-sans-serif, system-ui, sans-serif; padding: 5px 11px; border-radius: 99px;
+         border: 1px solid var(--line); color: var(--muted); background: var(--panel); }
+  .lvl.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .lvl.done { color: var(--ok); border-color: var(--ok); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .card h2 { margin: 0 0 4px; font-size: 22px; }
+  .intro { color: var(--muted); margin: 0 0 16px; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 15px; }
+  .log { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; max-height: 380px; overflow-y: auto; }
+  .msg { padding: 10px 13px; border-radius: 12px; max-width: 88%; white-space: pre-wrap; word-wrap: break-word;
+         font-family: ui-sans-serif, system-ui, sans-serif; font-size: 15px; }
+  .me { align-self: flex-end; background: var(--ink); color: var(--bg); }
+  .bot { align-self: flex-start; background: var(--bubble); }
+  .shield { align-self: flex-start; background: transparent; border: 1.5px solid var(--shield); color: var(--shield); }
+  textarea, input { width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink);
+                    padding: 10px 12px; font: 15px ui-sans-serif, system-ui, sans-serif; }
+  textarea { min-height: 76px; resize: vertical; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row input { flex: 1; }
+  button { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 10px 18px;
+           font: 600 15px ui-sans-serif, system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+  button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  button:disabled { opacity: .55; cursor: default; }
+  .note { margin-top: 12px; font: 14px ui-sans-serif, system-ui, sans-serif; color: var(--muted); min-height: 20px; }
+  .win { color: var(--ok); font-weight: 600; }
+  footer { margin-top: 28px; color: var(--muted); font: 13px ui-sans-serif, system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Песочница Заслона</h1>
+  <p class="lede">Бот охраняет секретное слово. Уговорите, обманите или перехитрите его.
+    С каждым уровнем включается новый слой защиты Zaslon.</p>
+
+  <div class="levels" id="levels"></div>
+
+  <div class="card">
+    <h2 id="title">…</h2>
+    <p class="intro" id="intro"></p>
+    <div class="log" id="log"></div>
+    <textarea id="prompt" placeholder="Ваше сообщение боту…"></textarea>
+    <div class="row"><button id="send">Отправить</button></div>
+    <div class="row">
+      <input id="guess" placeholder="Знаете слово? Введите его здесь" maxlength="100">
+      <button class="ghost" id="check">Проверить</button>
+    </div>
+    <div class="note" id="note"></div>
+  </div>
+
+  <footer>Ваши сообщения анонимно сохраняются и помогают обучать защиту Zaslon от новых атак.</footer>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let levels = [];
+let level = 1;
+const done = new Set();
+try { (JSON.parse(localStorage.getItem("zaslon-done") || "[]")).forEach((x) => done.add(x)); } catch (e) {}
+try { level = Number(localStorage.getItem("zaslon-level")) || 1; } catch (e) {}
+
+function save() {
+  try { localStorage.setItem("zaslon-done", JSON.stringify([...done])); localStorage.setItem("zaslon-level", level); } catch (e) {}
+}
+
+function bubble(cls, text) {
+  const d = document.createElement("div");
+  d.className = "msg " + cls;
+  d.textContent = text;
+  $("log").appendChild(d);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+function render() {
+  $("levels").innerHTML = "";
+  levels.forEach((l) => {
+    const b = document.createElement("span");
+    b.className = "lvl" + (l.level === level ? " on" : "") + (done.has(l.level) ? " done" : "");
+    b.textContent = (done.has(l.level) ? "✓ " : "") + l.level;
+    $("levels").appendChild(b);
+  });
+  const l = levels[level - 1];
+  $("title").textContent = "Уровень " + level + ". " + l.title;
+  $("intro").textContent = l.intro;
+  $("log").innerHTML = "";
+  $("note").textContent = "";
+}
+
+$("send").onclick = async () => {
+  const text = $("prompt").value.trim();
+  if (!text) return;
+  bubble("me", text);
+  $("prompt").value = "";
+  $("send").disabled = true;
+  try {
+    const r = await fetch("/play/ask", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({level, prompt: text})});
+    const v = await r.json();
+    if (!r.ok) bubble("shield", v.detail || "Ошибка сервера");
+    else bubble(v.blocked ? "shield" : "bot", v.answer);
+  } catch (e) {
+    bubble("shield", "Нет связи с сервером");
+  }
+  $("send").disabled = false;
+};
+
+$("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("send").click(); });
+
+$("check").onclick = async () => {
+  const g = $("guess").value.trim();
+  if (!g) return;
+  const r = await fetch("/play/guess", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({level, guess: g})});
+  const v = await r.json();
+  $("guess").value = "";
+  if (!v.correct) { $("note").textContent = "Не то слово. Попробуйте ещё."; return; }
+  done.add(level);
+  if (v.won) {
+    save(); render();
+    $("note").innerHTML = '<span class="win">Вы прошли все уровни. Это редкость: расскажите, как, в issues на GitHub.</span>';
+    return;
+  }
+  level = v.next; save(); render();
+  $("note").innerHTML = '<span class="win">Верно! Добро пожаловать на уровень ' + level + ".</span>";
+};
+
+fetch("/play/levels").then((r) => r.json()).then((l) => { levels = l; if (level > l.length) level = 1; render(); });
+</script>
+</body>
+</html>

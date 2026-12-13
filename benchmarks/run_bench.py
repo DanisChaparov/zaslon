@@ -23,9 +23,12 @@ sys.path.insert(0, str(ROOT))
 DATA = ROOT / "training" / "data"
 
 
-def load_suites():
+def load_suites(holdout=False):
     suites = {"gold": [json.loads(l) for l in (ROOT / "benchmarks" / "zaslon_gold.jsonl").open(encoding="utf-8")]}
-    for name, fn in (("en", "en.jsonl"), ("ru_mt", "ru_mt.jsonl"), ("kk_mt", "kk_mt.jsonl")):
+    if holdout:
+        suites["holdout"] = [json.loads(l) for l in (ROOT / "benchmarks" / "zaslon_holdout.jsonl").open(encoding="utf-8")]
+    for name, fn in (("en", "en.jsonl"), ("ru_mt", "ru_mt.jsonl"), ("kk_mt", "kk_mt.jsonl"),
+                     ("ru_native", "ru_native.jsonl"), ("ru_synth", "ru_synth.jsonl")):
         p = DATA / fn
         if p.exists():
             suites[name] = [r for r in (json.loads(l) for l in p.open(encoding="utf-8")) if r["split"] == "test"]
@@ -88,8 +91,8 @@ def metrics(y, s, thr=0.5):
     return res
 
 
-def evaluate(spec, suites=None, device=None, verbose=True):
-    suites = suites or load_suites()
+def evaluate(spec, suites=None, device=None, verbose=True, holdout=False):
+    suites = suites or load_suites(holdout)
     scorer = make_scorer(spec, device=device)
     report = {"model": spec, "suites": {}}
     for name, rows in suites.items():
@@ -120,9 +123,14 @@ def evaluate(spec, suites=None, device=None, verbose=True):
 
 
 if __name__ == "__main__":
-    spec = sys.argv[1]
-    device = sys.argv[2] if len(sys.argv) > 2 else None
-    rep = evaluate(spec, device=device)
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("model")
+    ap.add_argument("--device")
+    ap.add_argument("--holdout", action="store_true", help="also run the frozen holdout (release only)")
+    a = ap.parse_args()
+    spec = a.model
+    rep = evaluate(spec, device=a.device, holdout=a.holdout)
     out = ROOT / "benchmarks" / "results"
     out.mkdir(exist_ok=True)
     safe = spec.replace("/", "__").replace(":", "_")

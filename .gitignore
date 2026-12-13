@@ -10,3 +10,4 @@ training/data/*.jsonl
 training/data/*.log
 zaslon-audit.jsonl
 benchmarks/results/*.tmp
+zaslon-play.jsonl

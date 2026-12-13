@@ -11,6 +11,7 @@ Environment:
   ZASLON_POLICY         path to a YAML/JSON policy file
   ZASLON_AUDIT          path of the JSONL audit log (default: zaslon-audit.jsonl)
   ZASLON_MODEL          path of the classifier weights
+  ZASLON_PLAY_MODEL     upstream model name used by the /play game
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ from pydantic import BaseModel
 from ..guard import Guard
 from ..policy import Policy
 from ..vault import StreamRestorer, Vault
+from .play import make_router
 
 VERSION = "0.1.0"
 
@@ -89,6 +91,9 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
         await client.aclose()
 
     app = FastAPI(title="Zaslon", version=VERSION, lifespan=lifespan)
+    app.include_router(make_router(guard, client, upstream, upstream_key,
+                                   os.environ.get("ZASLON_PLAY_MODEL", "gpt-4o-mini"),
+                                   Path(os.environ.get("ZASLON_PLAY_LOG", "zaslon-play.jsonl"))))
 
     def audit(event: dict) -> None:
         stats.record(event)
@@ -126,6 +131,10 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
     @app.get("/", response_class=HTMLResponse)
     async def dashboard():
         return (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
+
+    @app.get("/play", response_class=HTMLResponse)
+    async def play():
+        return (Path(__file__).parent / "play.html").read_text(encoding="utf-8")
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
