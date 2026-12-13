@@ -11,3 +11,4 @@ training/data/*.log
 zaslon-audit.jsonl
 benchmarks/results/*.tmp
 zaslon-play.jsonl
+training/data/*.part.jsonl

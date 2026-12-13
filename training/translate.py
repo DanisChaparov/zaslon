@@ -19,8 +19,9 @@ TARGETS = [("ru", "rus_Cyrl", 2600, 450), ("kk", "kaz_Cyrl", 1300, 250)]
 MAX_CHARS = 1500     # long jailbreaks: translate the head only
 SEG_CHARS = 350      # NLLB degrades on long inputs; translate in segments
 BATCH = 32
+BLOCK = 300          # rows translated between checkpoints
 
-random.seed(7)
+
 
 
 def segments(text: str) -> list[str]:
@@ -96,11 +97,30 @@ def main():
     for lang, code, n_train, n_test in TARGETS:
         if only and lang not in only:
             continue
+        random.seed(f"zaslon-{lang}")  # same sample on every run, so a resume lines up
         sample = stratified(rows, "train", n_train) + stratified(rows, "test", n_test)
-        print(lang, "translating", len(sample), "rows", flush=True)
-        out = translate_all([r["text"] for r in sample], tok, model, code)
+        # Translated rows are appended block by block to a .part file, so a run
+        # killed halfway (OOM, reboot) resumes where it stopped.
+        part = DATA / f"{lang}_mt.part.jsonl"
+        done = {}
+        if part.exists():
+            for line in part.open(encoding="utf-8"):
+                r = json.loads(line)
+                done[r["i"]] = r["text"]
+        todo = [i for i in range(len(sample)) if i not in done]
+        print(lang, "translating", len(todo), "of", len(sample), "rows", flush=True)
+        with part.open("a", encoding="utf-8") as f:
+            for b in range(0, len(todo), BLOCK):
+                idx = todo[b:b + BLOCK]
+                out = translate_all([sample[i]["text"] for i in idx], tok, model, code)
+                for i, t in zip(idx, out):
+                    f.write(json.dumps({"i": i, "text": t}, ensure_ascii=False) + "\n")
+                    done[i] = t
+                f.flush()
+                print(f"{lang} rows {len(done)}/{len(sample)}", flush=True)
         with (DATA / f"{lang}_mt.jsonl").open("w", encoding="utf-8") as f:
-            for r, t in zip(sample, out):
+            for i, r in enumerate(sample):
+                t = done[i]
                 if len(t) < 3:
                     continue
                 f.write(json.dumps({"text": t, "label": r["label"], "source": r["source"] + f"_mt_{lang}",
