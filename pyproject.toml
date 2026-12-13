@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zaslon"
+version = "0.1.0"
+description = "LLM firewall for Russian and Kazakh: prompt-injection detection, PII pseudonymisation, OpenAI-compatible gateway"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Danis Chaparov" }]
+dependencies = [
+  "torch>=2.1",
+  "transformers>=4.40",
+  "sentencepiece",
+  "pydantic>=2",
+  "httpx>=0.25",
+  "fastapi>=0.110",
+  "uvicorn>=0.27",
+  "pyyaml",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "scikit-learn", "datasets"]
+
+[project.scripts]
+zaslon = "zaslon.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["zaslon*"]
+
+[tool.setuptools.package-data]
+"zaslon.server" = ["*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]

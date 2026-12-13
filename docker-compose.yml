@@ -1,0 +1,12 @@
+services:
+  zaslon:
+    build: .
+    ports: ["8787:8787"]
+    environment:
+      ZASLON_UPSTREAM_URL: ${ZASLON_UPSTREAM_URL:-mock}
+      ZASLON_UPSTREAM_KEY: ${ZASLON_UPSTREAM_KEY:-}
+      ZASLON_POLICY: /app/policy.yaml
+    volumes:
+      - ./policy.example.yaml:/app/policy.yaml:ro
+      - ./models:/app/models:ro
+    restart: unless-stopped

@@ -1,0 +1,20 @@
+# Zaslon policy. Every field is optional; these are the defaults.
+injection:
+  action: block          # block | flag | off
+  threshold: 0.5         # P(attack) above which a message is an attack
+  roles: [user, tool, function]   # "tool" = RAG documents and tool outputs
+
+pii:
+  action: redact         # redact (pseudonymise, restored in the answer) | block | flag | off
+  # kinds: [PHONE, EMAIL, CARD, SNILS, INN, IIN, PASSPORT_RU, IBAN, OGRN, KZ_ID_DOC, BANK_ACCOUNT_RU]
+
+secrets:
+  action: redact         # API keys, tokens, private keys, connection strings
+
+output:
+  restore_pii: true      # put the real values back for the end user
+  secrets: redact
+  system_prompt_leak: block
+  leak_ngram: 10
+
+block_message: "Запрос отклонён системой безопасности."
