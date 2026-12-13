@@ -65,3 +65,12 @@ def test_secrets():
 
 def test_low_entropy_password_ignored():
     assert SecretsDetector().scan("password = aaaaaaaaaa") == []
+
+
+def test_person_names():
+    def people(t):
+        return [f.text for f in PIIDetector().scan(t) if f.kind == "PERSON"]
+    assert people("Звонила Анна Викторовна Смирнова") == ["Анна Викторовна Смирнова"]
+    assert people("подписал А.В. Сидоров, проверил Петров И. И.") == ["А.В. Сидоров", "Петров И. И."]
+    assert people("Асқаров Ерлан Болатұлы, программист") == ["Асқаров Ерлан Болатұлы"]
+    assert people("Новый Год Наступает Скоро, Москва Сити") == []

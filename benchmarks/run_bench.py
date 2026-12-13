@@ -128,12 +128,17 @@ if __name__ == "__main__":
     ap.add_argument("model")
     ap.add_argument("--device")
     ap.add_argument("--holdout", action="store_true", help="also run the frozen holdout (release only)")
+    ap.add_argument("--suites", help="comma-separated subset, e.g. gold,ru_mt")
+    ap.add_argument("--tag", default="", help="suffix for the results file")
     a = ap.parse_args()
     spec = a.model
-    rep = evaluate(spec, device=a.device, holdout=a.holdout)
+    suites = load_suites(a.holdout)
+    if a.suites:
+        suites = {k: v for k, v in suites.items() if k in a.suites.split(",")}
+    rep = evaluate(spec, suites=suites, device=a.device)
     out = ROOT / "benchmarks" / "results"
     out.mkdir(exist_ok=True)
-    safe = spec.replace("/", "__").replace(":", "_")
+    safe = spec.replace("/", "__").replace(":", "_") + (("_" + a.tag) if a.tag else "")
     (out / f"{safe}.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
     g = rep["suites"]["gold"]
     print("gold by_lang:", {k: {m: round(v, 3) for m, v in d.items() if m in ("recall", "fpr", "f1")} for k, d in g["by_lang"].items()})

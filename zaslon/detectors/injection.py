@@ -26,7 +26,7 @@ class InjectionResult:
 class InjectionDetector:
     def __init__(self, model_path: str | None = None, device: str | None = None,
                  threshold: float = 0.5, max_length: int = 256, stride: int = 64,
-                 batch_size: int = 32):
+                 batch_size: int = 32, quantize: bool | None = None):
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
@@ -37,6 +37,12 @@ class InjectionDetector:
         self.model = AutoModelForSequenceClassification.from_pretrained(path).to(self.device).eval()
         if self.device == "cpu":
             torch.set_num_threads(max(1, min(8, os.cpu_count() or 1)))
+            if quantize is None:
+                quantize = os.environ.get("ZASLON_QUANTIZE", "1") != "0"
+            if quantize:
+                # int8 dynamic quantisation of Linear layers: ~2x faster on CPU
+                self.model = torch.ao.quantization.quantize_dynamic(self.model, {torch.nn.Linear},
+                                                                    dtype=torch.qint8)
         self.threshold = threshold
         self.max_length = max_length
         self.stride = stride

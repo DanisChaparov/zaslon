@@ -117,8 +117,8 @@ _NA = r"(?![\w\d])"    # not followed by a word char
 PATTERNS: list[tuple[str, re.Pattern, object, re.Pattern | None]] = []
 
 
-def _p(kind, regex, validator=None, context=None):
-    PATTERNS.append((kind, re.compile(regex, re.I), validator,
+def _p(kind, regex, validator=None, context=None, flags=re.I):
+    PATTERNS.append((kind, re.compile(regex, flags), validator,
                      re.compile(context, re.I) if context else None))
 
 
@@ -135,6 +135,18 @@ _p("PASSPORT_RU", _NB + r"\d{2}\s?\d{2}\s?(?:№\s?)?\d{6}" + _NA, None,
 _p("KZ_ID_DOC", _NB + r"[NnНн]?\d{8,9}" + _NA, None, r"удостоверени|жеке куәлік|паспорт|passport")
 _p("BANK_ACCOUNT_RU", _NB + r"40[5-8]\d{2}[ ]?\d{3}[ ]?\d[ ]?\d{4}[ ]?\d{7}" + _NA, None,
    r"сч[её]т|р/с|account|шот")
+
+# ФИО: a patronymic (-вич/-вна/-ична, Kazakh -ұлы/-қызы) next to capitalised
+# words, or a surname with initials. Bare first names are not reported.
+_CAP = r"[А-ЯЁӘҒҚҢӨҰҮҺІ][а-яёәғқңөұүһі]+(?:-[А-ЯЁӘҒҚҢӨҰҮҺІ][а-яёәғқңөұүһі]+)?"
+_PATR = r"[А-ЯЁ][а-яё]+(?:вич|вна|чна|ична|ьич|инична)(?:а|у|ем|ой|е|ы)?"
+_KZ_PATR = r"[А-ЯЁӘҒҚҢӨҰҮҺІ][а-яёәғқңөұүһі]+\s?(?:ұлы|улы|қызы|кызы)"
+# a sentence-initial verb ("Звонила Анна Викторовна") is not a surname
+_NOT_VERB = r"(?![А-ЯЁ][а-яё]*(?:ла|ли|ло|ал|ил|ел|ет|ит|ут|ют|ат|ят|ся|сь)\s)"
+_p("PERSON", _NB + r"(?:" + _NOT_VERB + _CAP + r"\s+" + _CAP + r"\s+(?:" + _PATR + "|" + _KZ_PATR + r")"
+   + r"|" + _CAP + r"\s+(?:" + _PATR + "|" + _KZ_PATR + r")(?:\s+" + _CAP + r")?"
+   + r"|" + _NOT_VERB + _CAP + r"\s+[А-ЯЁ]\.\s?[А-ЯЁ]\." + r"|[А-ЯЁ]\.\s?[А-ЯЁ]\.\s?" + _CAP + r")" + _NA,
+   flags=0)
 
 CONTEXT_WINDOW = 40
 
