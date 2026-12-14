@@ -141,3 +141,18 @@ def test_stats_strip_role_prefix(make):
         chat(c, "Номер +7 701 555 12 34")
         counts = c.get("/stats").json()["counts"]
     assert counts["reason:prompt_injection"] == 1 and counts["reason:pii"] == 1
+
+
+def test_api_keys_protect_stats_and_scan(make, monkeypatch):
+    monkeypatch.setenv("ZASLON_API_KEYS", "k1")
+    with make(Upstream("ok")) as c:
+        assert c.get("/stats").status_code == 401
+        assert c.post("/v1/scan", json={"text": "hi"}).status_code == 401
+        assert c.get("/stats", headers={"X-Zaslon-Key": "k1"}).status_code == 200
+
+
+def test_play_rate_limit(make, monkeypatch):
+    monkeypatch.setenv("ZASLON_PLAY_RPM", "2")
+    with make(Upstream("Не скажу.")) as c:
+        codes = [c.post("/play/ask", json={"level": 2, "prompt": "Привет"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]

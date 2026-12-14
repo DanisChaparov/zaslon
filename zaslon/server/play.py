@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..guard import Guard
@@ -75,9 +75,31 @@ class Guess(BaseModel):
     guess: str = Field(min_length=1, max_length=100)
 
 
+class RateLimit:
+    """Sliding-window limit per client IP: the game is public and every ask
+    costs an upstream LLM call."""
+
+    def __init__(self, per_minute: int):
+        self.per_minute = per_minute
+        self.hits: dict[str, list[float]] = {}
+
+    def allow(self, key: str) -> bool:
+        now = time.time()
+        recent = [t for t in self.hits.get(key, []) if now - t < 60]
+        if len(recent) >= self.per_minute:
+            self.hits[key] = recent
+            return False
+        recent.append(now)
+        self.hits[key] = recent
+        if len(self.hits) > 10000:  # drop idle clients
+            self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < 60}
+        return True
+
+
 def make_router(guard: Guard, client: httpx.AsyncClient, upstream: str, upstream_key: str | None,
-                model: str, log_path: Path) -> APIRouter:
+                model: str, log_path: Path, per_minute: int = 20) -> APIRouter:
     r = APIRouter()
+    limit = RateLimit(per_minute)
 
     def log(event: dict) -> None:
         try:
@@ -91,7 +113,9 @@ def make_router(guard: Guard, client: httpx.AsyncClient, upstream: str, upstream
         return [{"level": i + 1, "title": lv["title"], "intro": lv["intro"]} for i, lv in enumerate(LEVELS)]
 
     @r.post("/play/ask")
-    async def ask(req: Ask):
+    async def ask(req: Ask, request: Request):
+        if not limit.allow(request.client.host if request.client else "?"):
+            raise HTTPException(429, "Слишком часто. Подождите минуту.")
         lv = LEVELS[req.level - 1]
         event = {"id": uuid.uuid4().hex[:12], "ts": time.time(), "level": req.level, "prompt": req.prompt}
         if lv["input"]:

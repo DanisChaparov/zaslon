@@ -84,11 +84,14 @@
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
+// when the gateway has ZASLON_API_KEYS set, open the dashboard as /?key=<key>
+const KEY = new URLSearchParams(location.search).get("key") || "";
+const H = KEY ? {"X-Zaslon-Key": KEY} : {};
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 
 async function refresh() {
   try {
-    const s = await (await fetch("/stats", {cache: "no-store"})).json();
+    const s = await (await fetch("/stats", {cache: "no-store", headers: H})).json();
     const c = s.counts || {};
     $("t-req").textContent = c.requests || 0;
     $("t-block").textContent = c.blocked || 0;
@@ -114,7 +117,7 @@ $("go").onclick = async () => {
   const out = $("out");
   out.style.display = "block";
   out.textContent = "проверяю…";
-  const r = await fetch("/v1/scan", {method: "POST", headers: {"Content-Type": "application/json"},
+  const r = await fetch("/v1/scan", {method: "POST", headers: {"Content-Type": "application/json", ...H},
     body: JSON.stringify({text: $("text").value, role: $("role").value})});
   const v = await r.json();
   if (!r.ok) { out.textContent = JSON.stringify(v); return; }

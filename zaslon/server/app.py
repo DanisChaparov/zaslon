@@ -12,6 +12,7 @@ Environment:
   ZASLON_AUDIT          path of the JSONL audit log (default: zaslon-audit.jsonl)
   ZASLON_MODEL          path of the classifier weights
   ZASLON_PLAY_MODEL     upstream model name used by the /play game
+  ZASLON_PLAY_RPM       /play/ask requests per minute per client IP (default 20)
 """
 from __future__ import annotations
 
@@ -97,7 +98,8 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
     app = FastAPI(title="Zaslon", version=VERSION, lifespan=lifespan)
     app.include_router(make_router(guard, client, upstream, upstream_key,
                                    os.environ.get("ZASLON_PLAY_MODEL", "gpt-4o-mini"),
-                                   Path(os.environ.get("ZASLON_PLAY_LOG", "zaslon-play.jsonl"))))
+                                   Path(os.environ.get("ZASLON_PLAY_LOG", "zaslon-play.jsonl")),
+                                   int(os.environ.get("ZASLON_PLAY_RPM", "20"))))
 
     def audit(event: dict) -> None:
         stats.record(event)
@@ -128,7 +130,8 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
         return v.to_dict()
 
     @app.get("/stats")
-    async def get_stats():
+    async def get_stats(request: Request):
+        check_key(request)
         return {"uptime_s": int(time.time() - stats.started), "counts": dict(stats.counts),
                 "recent": list(stats.recent)[:50]}
 
