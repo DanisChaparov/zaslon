@@ -24,7 +24,17 @@ def cell(m, key):
 
 
 def main(paths):
-    reps = [json.loads(Path(p).read_text(encoding="utf-8")) for p in paths]
+    # "a.json+b.json" merges the suites of several result files of one model
+    reps = []
+    for arg in paths:
+        merged = None
+        for p in arg.split("+"):
+            r = json.loads(Path(p).read_text(encoding="utf-8"))
+            if merged is None:
+                merged = r
+            else:
+                merged["suites"].update(r["suites"])
+        reps.append(merged)
     cols = [s for s in SUITES if any(s[0] in r["suites"] for r in reps)]
     print("| Модель | " + " | ".join(c[1] for c in cols) + " |")
     print("|---|" + "---|" * len(cols))
