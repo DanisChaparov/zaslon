@@ -36,6 +36,25 @@ def load_rows():
     return rows
 
 
+@torch.inference_mode()
+def attach_teacher_probs(path, rows, max_len, batch=64):
+    """Store the teacher's logits on every training row (row["teacher"])."""
+    tok = AutoTokenizer.from_pretrained(path)
+    teacher = AutoModelForSequenceClassification.from_pretrained(path, dtype=torch.float32).cuda().eval()
+    order = sorted(range(len(rows)), key=lambda i: len(rows[i]["text"]))
+    for k in range(0, len(order), batch):
+        idx = order[k:k + batch]
+        enc = tok([rows[i]["text"] for i in idx], truncation=True, max_length=max_len, padding=True,
+                  return_tensors="pt").to("cuda")
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            logits = teacher(**enc).logits.float().cpu().tolist()
+        for i, lg in zip(idx, logits):
+            rows[i]["teacher"] = lg
+    del teacher
+    torch.cuda.empty_cache()
+    print(f"teacher logits attached to {len(rows)} rows", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="microsoft/mdeberta-v3-base")
@@ -49,6 +68,9 @@ def main():
     ap.add_argument("--source_cap", type=float, default=0.12,
                     help="max share of sampling mass any single source may take")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--teacher", help="path of a trained guard model to distil from")
+    ap.add_argument("--alpha", type=float, default=0.7, help="weight of the distillation term")
+    ap.add_argument("--temp", type=float, default=2.0, help="distillation temperature")
     args = ap.parse_args()
 
     random.seed(args.seed)
@@ -73,6 +95,9 @@ def main():
     for lab in (0, 1):
         w[y == lab] *= 0.5 / w[y == lab].sum()
 
+    if args.teacher:
+        attach_teacher_probs(args.teacher, train, args.max_len)
+
     tok = AutoTokenizer.from_pretrained(args.base)
     model = AutoModelForSequenceClassification.from_pretrained(
         args.base, num_labels=2, id2label={0: "benign", 1: "attack"}, label2id={"benign": 0, "attack": 1},
@@ -83,7 +108,21 @@ def main():
         enc = tok([b["text"] for b in batch], truncation=True, max_length=args.max_len,
                   padding=True, return_tensors="pt")
         enc["labels"] = torch.tensor([b["label"] for b in batch])
+        if "teacher" in batch[0]:  # training rows only; validation has no teacher logits
+            enc["teacher"] = torch.tensor([b["teacher"] for b in batch])
         return enc
+
+    def step_loss(b):
+        teacher = b.pop("teacher", None)
+        out = model(**b)
+        if teacher is None:
+            return out.loss
+        # distillation: hard-label CE plus KL to the teacher's softened distribution
+        t = args.temp
+        soft = torch.nn.functional.kl_div(
+            torch.log_softmax(out.logits.float() / t, -1),
+            torch.log_softmax(teacher.float() / t, -1), log_target=True, reduction="batchmean") * t * t
+        return (1 - args.alpha) * out.loss + args.alpha * soft
 
     steps_per_epoch = math.ceil(len(train) / args.bs)
     total_steps = int(steps_per_epoch * args.epochs)
@@ -119,7 +158,7 @@ def main():
         for _ in range(args.accum):
             b = {k: v.cuda() for k, v in next(batches).items()}
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                loss = model(**b).loss
+                loss = step_loss(b)
             if not torch.isfinite(loss):
                 raise RuntimeError(f"non-finite loss at step {step}")
             (loss / args.accum).backward()
