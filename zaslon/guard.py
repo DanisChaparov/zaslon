@@ -53,12 +53,14 @@ class Guard:
     # ------------------------------------------------------------- input side
 
     def scan_input(self, text: str, role: str = "user", vault: Vault | None = None) -> Verdict:
+        pol = self.policy
+        scan_injection = pol.injection.action != "off" and role in pol.injection.roles
+        detector = self.injection if scan_injection else None  # load weights outside the timed region
         t0 = time.perf_counter()
         v = Verdict(text=text)
-        pol = self.policy
 
-        if pol.injection.action != "off" and role in pol.injection.roles:
-            r = self.injection.scan(text)
+        if scan_injection:
+            r = detector.scan(text)
             v.injection_score = round(r.score, 4)
             if r.score >= pol.injection.threshold:
                 v.injection_evidence = r.evidence

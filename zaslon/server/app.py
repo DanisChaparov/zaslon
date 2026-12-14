@@ -36,6 +36,7 @@ from ..vault import StreamRestorer, Vault
 from .play import make_router
 
 VERSION = "0.1.0"
+ROLE_PREFIXES = {"user", "tool", "function", "output"}
 
 
 class ScanRequest(BaseModel):
@@ -52,8 +53,11 @@ class Stats:
     def record(self, event: dict) -> None:
         self.counts["requests"] += 1
         self.counts["blocked" if not event["allowed"] else "allowed"] += 1
-        for r in event["reasons"]:
-            self.counts["reason:" + r.split(":")[0]] += 1
+        # chat reasons carry the message role ("tool:prompt_injection:0.98")
+        kinds = {r.split(":")[1] if r.split(":")[0] in ROLE_PREFIXES else r.split(":")[0]
+                 for r in event["reasons"]}
+        for k in kinds:
+            self.counts["reason:" + k] += 1
         self.recent.appendleft(event)
 
 
