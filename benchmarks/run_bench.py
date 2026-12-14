@@ -28,7 +28,8 @@ def load_suites(holdout=False):
     if holdout:
         suites["holdout"] = [json.loads(l) for l in (ROOT / "benchmarks" / "zaslon_holdout.jsonl").open(encoding="utf-8")]
     for name, fn in (("en", "en.jsonl"), ("ru_mt", "ru_mt.jsonl"), ("kk_mt", "kk_mt.jsonl"),
-                     ("ru_native", "ru_native.jsonl"), ("ru_synth", "ru_synth.jsonl")):
+                     ("ru_native", "ru_native.jsonl"), ("ru_synth", "ru_synth.jsonl"),
+                     ("ru_compose", "ru_compose.jsonl")):
         p = DATA / fn
         if p.exists():
             suites[name] = [r for r in (json.loads(l) for l in p.open(encoding="utf-8")) if r["split"] == "test"]
