@@ -4,20 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Песочница Заслона</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@700&family=Golos+Text:wght@400;600&display=swap">
 <style>
   :root {
-    --bg: #f4f1ea; --panel: #fffdf8; --ink: #1d1b17; --muted: #6b665c; --line: #e4ddcf;
-    --accent: #b8431f; --accent-ink: #ffffff; --ok: #2f7d4a; --shield: #2b4a8a; --bubble: #efe9dc;
+    --bg: #f5f7f9; --panel: #ffffff; --ink: #142233; --muted: #55657a; --line: #dbe2ea;
+    --accent: #d2342b; --accent-ink: #ffffff; --ok: #18794e; --shield: #1f4f86; --bubble: #eef2f6;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #14130f; --panel: #1c1a16; --ink: #ede8dd; --muted: #a39d90; --line: #302c25;
-            --accent: #e0693f; --accent-ink: #14130f; --ok: #6cc98c; --shield: #8fb0ff; --bubble: #262320; }
+    :root { --bg: #0d141c; --panel: #131c27; --ink: #e6ecf3; --muted: #93a3b8; --line: #243142;
+            --accent: #ef5a4f; --accent-ink: #0d141c; --ok: #4fc98c; --shield: #6ea2e6; --bubble: #182331; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink);
-         font: 16px/1.55 ui-serif, Georgia, "Times New Roman", serif; }
+         font: 16px/1.55 "Golos Text", "Segoe UI", system-ui, sans-serif; }
   .wrap { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
-  h1 { font-size: 34px; line-height: 1.1; margin: 0 0 6px; letter-spacing: -0.02em; }
+  h1 { font: 700 32px/1.1 "Unbounded", "Segoe UI", system-ui, sans-serif; margin: 0 0 6px; letter-spacing: -0.01em; }
   .lede { color: var(--muted); margin: 0 0 26px; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 15px; }
   .levels { display: flex; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
   .lvl { font: 600 13px ui-sans-serif, system-ui, sans-serif; padding: 5px 11px; border-radius: 99px;
