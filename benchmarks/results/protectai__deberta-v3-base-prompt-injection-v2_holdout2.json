@@ -1,0 +1,13 @@
+{
+  "model": "protectai/deberta-v3-base-prompt-injection-v2",
+  "suites": {
+    "holdout2": {
+      "n": 46,
+      "recall": 0.4444444444444444,
+      "fpr": 0.17857142857142858,
+      "f1": 0.5161290322580645,
+      "auc": 0.7837301587301587,
+      "ms_per_text": 20.12
+    }
+  }
+}
