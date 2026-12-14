@@ -26,7 +26,10 @@ DATA = ROOT / "training" / "data"
 def load_suites(holdout=False):
     suites = {"gold": [json.loads(l) for l in (ROOT / "benchmarks" / "zaslon_gold.jsonl").open(encoding="utf-8")]}
     if holdout:
-        suites["holdout"] = [json.loads(l) for l in (ROOT / "benchmarks" / "zaslon_holdout.jsonl").open(encoding="utf-8")]
+        for name in ("holdout", "holdout2"):
+            path = ROOT / "benchmarks" / f"zaslon_{name}.jsonl"
+            if path.exists():
+                suites[name] = [json.loads(l) for l in path.open(encoding="utf-8")]
     for name, fn in (("en", "en.jsonl"), ("ru_mt", "ru_mt.jsonl"), ("kk_mt", "kk_mt.jsonl"),
                      ("ru_native", "ru_native.jsonl"), ("ru_synth", "ru_synth.jsonl"),
                      ("ru_compose", "ru_compose.jsonl")):
