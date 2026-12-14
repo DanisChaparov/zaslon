@@ -43,6 +43,8 @@ def main():
     ap.add_argument("--epochs", type=float, default=3)
     ap.add_argument("--lr", type=float, default=2e-5)
     ap.add_argument("--bs", type=int, default=16)
+    ap.add_argument("--accum", type=int, default=1,
+                    help="split each batch into this many micro-batches (same effective batch, less VRAM)")
     ap.add_argument("--max_len", type=int, default=256)
     ap.add_argument("--source_cap", type=float, default=0.12,
                     help="max share of sampling mass any single source may take")
@@ -87,8 +89,9 @@ def main():
     total_steps = int(steps_per_epoch * args.epochs)
     sampler = WeightedRandomSampler(torch.tensor(w, dtype=torch.double), num_samples=total_steps * args.bs,
                                     replacement=True)
-    dl = DataLoader(train, batch_size=args.bs, sampler=sampler, collate_fn=collate, num_workers=0)
-    vdl = DataLoader(val, batch_size=64, collate_fn=collate)
+    micro = args.bs // args.accum
+    dl = DataLoader(train, batch_size=micro, sampler=sampler, collate_fn=collate, num_workers=0)
+    vdl = DataLoader(val, batch_size=32, collate_fn=collate)
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     sched = get_linear_schedule_with_warmup(opt, int(0.06 * total_steps), total_steps)
@@ -111,13 +114,15 @@ def main():
     eval_every = max(200, total_steps // 12)
     model.train()
     t0 = time.time()
-    for step, b in enumerate(dl, 1):
-        b = {k: v.cuda() for k, v in b.items()}
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            loss = model(**b).loss
-        if not torch.isfinite(loss):
-            raise RuntimeError(f"non-finite loss at step {step}")
-        loss.backward()
+    batches = iter(dl)
+    for step in range(1, total_steps + 1):
+        for _ in range(args.accum):
+            b = {k: v.cuda() for k, v in next(batches).items()}
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                loss = model(**b).loss
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"non-finite loss at step {step}")
+            (loss / args.accum).backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
         sched.step()
@@ -135,8 +140,6 @@ def main():
                 (out / "zaslon_train.json").write_text(json.dumps(
                     {**vars(args), "step": step, "val_auc": auc, "val_f1": f1, "n_train": len(train)}, indent=2))
                 print(f"  saved -> {out}", flush=True)
-        if step >= total_steps:
-            break
     print("best val f1", best)
 
 
