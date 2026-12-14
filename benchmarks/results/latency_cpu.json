@@ -1,0 +1,14 @@
+[
+  {
+    "quantize": false,
+    "p50_ms": 128.8,
+    "p95_ms": 165.2,
+    "gold_accuracy": 0.928
+  },
+  {
+    "quantize": true,
+    "p50_ms": 90.2,
+    "p95_ms": 112.9,
+    "gold_accuracy": 0.664
+  }
+]

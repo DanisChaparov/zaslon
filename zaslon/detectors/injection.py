@@ -39,9 +39,10 @@ class InjectionDetector:
         if self.device == "cpu":
             torch.set_num_threads(max(1, min(8, os.cpu_count() or 1)))
             if quantize is None:
-                quantize = os.environ.get("ZASLON_QUANTIZE", "1") != "0"
+                quantize = os.environ.get("ZASLON_QUANTIZE", "0") == "1"
             if quantize:
-                # int8 dynamic quantisation of Linear layers: ~2x faster on CPU
+                # Opt-in only: int8 dynamic quantisation is ~1.4x faster on CPU but
+                # costs mDeBERTa a lot of accuracy (Zaslon-Gold 0.93 -> 0.66).
                 self.model = torch.ao.quantization.quantize_dynamic(self.model, {torch.nn.Linear},
                                                                     dtype=torch.qint8)
         self.threshold = threshold
