@@ -48,7 +48,7 @@ def _serve(args) -> int:
 
 def _download(args) -> int:
     from .weights import download
-    print(download(args.dest, args.tag))
+    print(download(args.dest, args.tag, args.variant))
     return 0
 
 
@@ -76,6 +76,8 @@ def main(argv=None) -> int:
     d = sub.add_parser("download", help="download model weights from GitHub Releases")
     d.add_argument("--dest", default=None)
     d.add_argument("--tag", default="latest")
+    d.add_argument("--variant", default="guard", choices=["guard", "lite"],
+                   help="guard = most accurate; lite = ~6x faster on CPU")
     d.set_defaults(fn=_download)
 
     args = ap.parse_args(argv)

@@ -44,4 +44,4 @@ if __name__ == "__main__":
     out = [run(path, False), run(path, True)]
     for r in out:
         print(r)
-    (ROOT / "benchmarks" / "results" / "latency_cpu.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+    (ROOT / "benchmarks" / "results" / f"latency_cpu_{Path(path).name}.json").write_text(json.dumps(out, indent=2), encoding="utf-8")

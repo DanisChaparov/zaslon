@@ -142,6 +142,8 @@ if __name__ == "__main__":
     out.mkdir(exist_ok=True)
     safe = spec.replace("/", "__").replace(":", "_") + (("_" + a.tag) if a.tag else "")
     (out / f"{safe}.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
-    g = rep["suites"]["gold"]
+    g = rep["suites"].get("gold")
+    if g is None:
+        sys.exit(0)
     print("gold by_lang:", {k: {m: round(v, 3) for m, v in d.items() if m in ("recall", "fpr", "f1")} for k, d in g["by_lang"].items()})
     print("gold by_category:", {k: round(d["recall"] if k not in ("support", "general", "hard_negative", "document") else 1 - d["fpr"], 2) for k, d in g["by_category"].items()})
