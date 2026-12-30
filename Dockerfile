@@ -10,8 +10,7 @@ COPY pyproject.toml README.md ./
 COPY zaslon ./zaslon
 RUN pip install .
 
-# weights: mount ./models or let the container fetch the release asset
-ENV ZASLON_MODEL=/app/models/zaslon-guard
-COPY models ./models
+# weights are fetched from the GitHub release on the first start and kept in the mounted ./models
+ENV ZASLON_VARIANT=lite
 EXPOSE 8787
-CMD ["zaslon", "serve", "--port", "8787"]
+CMD ["sh", "-c", "export ZASLON_MODEL=/app/models/zaslon-$ZASLON_VARIANT; [ -f $ZASLON_MODEL/config.json ] || zaslon download --variant $ZASLON_VARIANT --dest $ZASLON_MODEL || exit 1; exec zaslon serve --port 8787"]

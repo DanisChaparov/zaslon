@@ -31,13 +31,13 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from .. import __version__ as VERSION
 from ..guard import Guard
 from ..policy import Policy
-from ..vault import StreamRestorer, Vault
+from ..vault import StreamFilter, StreamRestorer, Vault
 from .play import make_router
 
-VERSION = "0.1.0"
-ROLE_PREFIXES = {"user", "tool", "function", "output"}
+ROLE_PREFIXES = {"user", "tool", "function", "output", "assistant", "system", "developer"}
 
 
 class ScanRequest(BaseModel):
@@ -78,9 +78,28 @@ def _set_content(msg: dict, new_text: str) -> None:
         msg["content"] = new_text
 
 
+def _redact_arguments(raw: str, guard: Guard, vault: Vault) -> str:
+    """Redact a tool call's JSON arguments value by value, so they stay valid JSON."""
+    def walk(x):
+        if isinstance(x, str):
+            return guard.redact(x, vault).text
+        if isinstance(x, list):
+            return [walk(i) for i in x]
+        if isinstance(x, dict):
+            return {k: walk(i) for k, i in x.items()}
+        if isinstance(x, int) and not isinstance(x, bool):
+            t = guard.redact(str(x), vault).text
+            return x if t == str(x) else t
+        return x
+    try:
+        return json.dumps(walk(json.loads(raw)), ensure_ascii=False)
+    except ValueError:
+        return guard.redact(raw, vault).text
+
+
 def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
-    policy = Policy.load(os.environ.get("ZASLON_POLICY"))
-    guard = guard or Guard(policy)
+    guard = guard or Guard(Policy.load(os.environ.get("ZASLON_POLICY")))
+    policy = guard.policy
     upstream = os.environ.get("ZASLON_UPSTREAM_URL", "mock").rstrip("/")
     upstream_key = os.environ.get("ZASLON_UPSTREAM_KEY")
     api_keys = {k.strip() for k in os.environ.get("ZASLON_API_KEYS", "").split(",") if k.strip()}
@@ -146,19 +165,33 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
         check_key(request)
-        body = await request.json()
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "request body is not valid JSON")
+        if not isinstance(body, dict) or not isinstance(body.get("messages"), list) \
+                or not all(isinstance(m, dict) for m in body["messages"]):
+            raise HTTPException(400, "messages must be a list of objects")
         req_id = "zs-" + uuid.uuid4().hex[:16]
         t0 = time.perf_counter()
         vault = Vault()
         reasons: list[str] = []
         max_score = 0.0
-        system_prompt = "\n".join(_content_text(m.get("content")) for m in body.get("messages", [])
-                                  if m.get("role") in ("system", "developer"))
-
         for msg in body.get("messages", []):
             role = msg.get("role", "user")
             text = _content_text(msg.get("content"))
-            if not text or role in ("system", "developer", "assistant"):
+            if role in ("system", "developer", "assistant"):
+                # history carries the real values the user was shown, so it is redacted again
+                v = guard.redact(text, vault)
+                reasons += [f"{role}:{r}" for r in v.reasons]
+                if v.text != text:
+                    _set_content(msg, v.text)
+                for call in msg.get("tool_calls") or []:
+                    fn = call.get("function") or {}
+                    if isinstance(fn.get("arguments"), str):
+                        fn["arguments"] = _redact_arguments(fn["arguments"], guard, vault)
+                continue
+            if not text:
                 continue
             v = await asyncio.to_thread(guard.scan_input, text, role, vault)
             reasons += [f"{role}:{r}" for r in v.reasons]
@@ -172,6 +205,9 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
             if v.text != text:
                 _set_content(msg, v.text)
 
+        # compared with the raw answer, which is written in placeholders too
+        system_prompt = "\n".join(_content_text(m.get("content")) for m in body["messages"]
+                                  if m.get("role") in ("system", "developer"))
         stream = bool(body.get("stream"))
         if upstream == "mock":
             return await _mock(body, req_id, vault, guard, system_prompt, reasons, max_score, t0, audit, stream)
@@ -183,15 +219,42 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
             headers["Authorization"] = request.headers["authorization"]
         url = upstream + "/chat/completions"
 
+        def failed(stage: str) -> None:
+            audit({"id": req_id, "ts": time.time(), "kind": "chat", "allowed": True, "reasons": reasons,
+                   "score": round(max_score, 4), "stage": stage,
+                   "latency_ms": round((time.perf_counter() - t0) * 1000, 2)})
+
+        def unreachable() -> JSONResponse:
+            failed("upstream_error")
+            return JSONResponse({"error": {"message": "Upstream LLM is unreachable", "type": "upstream_error"}},
+                                status_code=502)
+
+        def upstream_error(r: httpx.Response) -> JSONResponse:
+            failed("upstream_error")
+            try:
+                return JSONResponse(r.json(), status_code=r.status_code)
+            except ValueError:
+                return JSONResponse({"error": {"message": r.text[:500], "type": "upstream_error"}},
+                                    status_code=r.status_code)
+
         if not stream:
-            r = await client.post(url, json=body, headers=headers)
+            try:
+                r = await client.post(url, json=body, headers=headers)
+            except httpx.HTTPError:
+                return unreachable()
             if r.status_code >= 400:
-                return JSONResponse(r.json() if r.headers.get("content-type", "").startswith("application/json")
-                                    else {"error": r.text}, status_code=r.status_code)
-            data = r.json()
+                return upstream_error(r)
+            try:
+                data = r.json()
+            except ValueError:
+                return unreachable()
             ok = True
             for ch in data.get("choices", []):
                 msg = ch.get("message") or {}
+                for call in msg.get("tool_calls") or []:
+                    fn = call.get("function") or {}
+                    if policy.output.restore_pii and isinstance(fn.get("arguments"), str):
+                        fn["arguments"] = vault.restore_json(fn["arguments"])
                 if isinstance(msg.get("content"), str):
                     ov = guard.check_output(msg["content"], vault, system_prompt)
                     reasons += [f"output:{x}" for x in ov.reasons]
@@ -208,11 +271,28 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
             data["zaslon"] = event
             return JSONResponse(data)
 
-        async def relay():
-            restorers: dict[int, StreamRestorer] = {}
+        async def relay(r: httpx.Response):
+            texts: dict[int, StreamFilter] = {}
+            args: dict[tuple[int, int], StreamRestorer] = {}
             seen: dict[int, str] = {}
-            blocked = False
-            async with client.stream("POST", url, json=body, headers=headers) as r:
+            out = policy.output
+            blocked = broken = None
+
+            def sse(obj: dict) -> str:
+                return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+            def rest(idx: int) -> dict:
+                """Whatever is still held back for this choice."""
+                delta = {}
+                if idx in texts and (tail := texts.pop(idx).flush()):
+                    delta["content"] = tail
+                calls = [{"index": t, "function": {"arguments": tail}}
+                         for i, t in list(args) if i == idx and (tail := args.pop((i, t)).flush())]
+                if calls:
+                    delta["tool_calls"] = calls
+                return delta
+
+            try:
                 async for line in r.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -223,39 +303,73 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
                         chunk = json.loads(payload)
                     except json.JSONDecodeError:
                         continue
-                    for ch in chunk.get("choices", []):
+                    before = []
+                    for ch in chunk.get("choices") or []:
                         idx = ch.get("index", 0)
                         delta = ch.get("delta") or {}
                         piece = delta.get("content")
-                        if not isinstance(piece, str):
-                            continue
-                        seen[idx] = seen.get(idx, "") + piece
-                        if system_prompt and guard._leaks(system_prompt, seen[idx]) \
-                                and policy.output.system_prompt_leak == "block":
-                            blocked = True
-                        rs = restorers.setdefault(idx, StreamRestorer(vault))
-                        delta["content"] = rs.feed(piece)
+                        if isinstance(piece, str):
+                            seen[idx] = seen.get(idx, "") + piece
+                            if system_prompt and out.system_prompt_leak == "block" \
+                                    and guard._leaks(system_prompt, seen[idx]):
+                                blocked = "system_prompt_leak"
+                            f = texts.setdefault(idx, StreamFilter(vault, guard.secrets, out.secrets, out.restore_pii))
+                            delta["content"] = f.feed(piece)
+                            if f.kinds and out.secrets == "block":
+                                blocked = "secrets_in_output"
+                        for call in delta.get("tool_calls") or []:
+                            fn = call.get("function") or {}
+                            if out.restore_pii and isinstance(fn.get("arguments"), str):
+                                rs = args.setdefault((idx, call.get("index", 0)), StreamRestorer(vault, in_json=True))
+                                fn["arguments"] = rs.feed(fn["arguments"])
+                        if ch.get("finish_reason"):  # clients stop reading here, so send the held text first
+                            f = texts.get(idx)
+                            held = rest(idx)
+                            if f and f.kinds and out.secrets == "block":
+                                blocked = "secrets_in_output"
+                            if held:
+                                before.append({**{k: v for k, v in chunk.items() if k != "usage"},
+                                               "choices": [{"index": idx, "delta": held, "finish_reason": None}]})
                     if blocked:
-                        stop = {"id": chunk.get("id", req_id), "object": "chat.completion.chunk",
-                                "model": chunk.get("model"), "choices": [{"index": 0, "delta": {},
-                                                                          "finish_reason": "content_filter"}]}
-                        yield f"data: {json.dumps(stop, ensure_ascii=False)}\n\n"
+                        yield sse({"id": chunk.get("id", req_id), "object": "chat.completion.chunk",
+                                   "model": chunk.get("model"),
+                                   "choices": [{"index": 0, "delta": {}, "finish_reason": "content_filter"}]})
                         break
-                    yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
-            if not blocked:
-                for idx, rs in restorers.items():
-                    tail = rs.flush()
-                    if tail:
-                        extra = {"id": req_id, "object": "chat.completion.chunk",
-                                 "choices": [{"index": idx, "delta": {"content": tail}, "finish_reason": None}]}
-                        yield f"data: {json.dumps(extra, ensure_ascii=False)}\n\n"
+                    if before:
+                        # this chunk's own text goes first, then the held tail, then the finish
+                        for ch in chunk["choices"]:
+                            d = ch.get("delta") or {}
+                            if d.get("content") or d.get("tool_calls"):
+                                yield sse({**chunk, "choices": [{**ch, "finish_reason": None}]})
+                                ch["delta"] = {}
+                        for b in before:
+                            yield sse(b)
+                    yield sse(chunk)
+                if not blocked:
+                    for idx in {*texts, *(i for i, _ in args)}:  # upstream ended without a finish_reason
+                        if held := rest(idx):
+                            yield sse({"id": req_id, "object": "chat.completion.chunk",
+                                       "choices": [{"index": idx, "delta": held, "finish_reason": None}]})
+            except httpx.HTTPError:
+                broken = True
+                yield sse({"error": {"message": "Upstream LLM connection was lost", "type": "upstream_error"}})
+            finally:
+                await r.aclose()
+                audit({"id": req_id, "ts": time.time(), "kind": "chat", "allowed": not blocked,
+                       "reasons": reasons + ([f"output:{blocked}"] if blocked else []),
+                       "score": round(max_score, 4), "stage": "upstream_error" if broken else "stream",
+                       "latency_ms": round((time.perf_counter() - t0) * 1000, 2), "pii_tokens": len(vault)})
             yield "data: [DONE]\n\n"
-            audit({"id": req_id, "ts": time.time(), "kind": "chat", "allowed": not blocked,
-                   "reasons": reasons + (["output:system_prompt_leak"] if blocked else []),
-                   "score": round(max_score, 4), "stage": "stream",
-                   "latency_ms": round((time.perf_counter() - t0) * 1000, 2), "pii_tokens": len(vault)})
 
-        return StreamingResponse(relay(), media_type="text/event-stream")
+        try:
+            r = await client.send(client.build_request("POST", url, json=body, headers=headers), stream=True)
+        except httpx.HTTPError:
+            return unreachable()
+        if r.status_code >= 400:
+            await r.aread()
+            await r.aclose()
+            return upstream_error(r)
+        return StreamingResponse(relay(r), media_type="text/event-stream")
 
     return app
 

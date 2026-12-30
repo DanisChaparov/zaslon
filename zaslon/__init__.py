@@ -4,4 +4,4 @@ from .policy import Policy
 from .vault import Vault
 
 __all__ = ["Guard", "Verdict", "Policy", "Vault"]
-__version__ = "0.1.0"
+__version__ = "0.2.1"

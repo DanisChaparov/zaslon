@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..normalize import variants
+from ..weights import missing_hint
 
 DEFAULT_MODEL = os.environ.get("ZASLON_MODEL", str(Path(__file__).resolve().parents[2] / "models" / "zaslon-guard"))
 
@@ -27,11 +28,14 @@ class InjectionDetector:
     def __init__(self, model_path: str | None = None, device: str | None = None,
                  threshold: float = 0.5, max_length: int = 256, stride: int = 64,
                  batch_size: int = 32, quantize: bool | None = None):
+        path = model_path or DEFAULT_MODEL
+        # a hub id ("org/name") that is not a local folder is left to transformers
+        if (hint := missing_hint(path)) and (path == DEFAULT_MODEL or Path(path).exists() or "models" in Path(path).parts):
+            raise FileNotFoundError(hint)
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         self.torch = torch
-        path = model_path or DEFAULT_MODEL
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.tok = AutoTokenizer.from_pretrained(path)
         self.model = AutoModelForSequenceClassification.from_pretrained(

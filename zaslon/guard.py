@@ -94,6 +94,27 @@ class Guard:
         v.latency_ms = round((time.perf_counter() - t0) * 1000, 2)
         return v
 
+    def redact(self, text: str, vault: Vault) -> Verdict:
+        """Hide PII and secrets without judging the text: for system prompts and the assistant's own
+        earlier answers, which go back to the model but are not the user's to be blocked for."""
+        v = Verdict(text=text)
+        found: list[Finding] = []
+        if self.policy.secrets.action in ("redact", "block"):
+            hits = self.secrets.scan(text)
+            v.secrets = _f(hits)
+            found += hits
+            if hits:
+                v.reasons.append("secrets:" + ",".join(sorted({f.kind for f in hits})))
+        if self.policy.pii.action in ("redact", "block"):
+            hits = self.pii.scan(text)
+            v.pii = _f(hits)
+            found += hits
+            if hits:
+                v.reasons.append("pii:" + ",".join(sorted({f.kind for f in hits})))
+        if found:
+            v.text = vault.redact(text, found)
+        return v
+
     # ------------------------------------------------------------ output side
 
     def check_output(self, text: str, vault: Vault | None = None, system_prompt: str | None = None,

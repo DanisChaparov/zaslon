@@ -7,6 +7,7 @@ value always gets the same placeholder within one conversation.
 """
 from __future__ import annotations
 
+import json
 import re
 
 from .detectors.pii import Finding
@@ -43,6 +44,13 @@ class Vault:
     def restore(self, text: str) -> str:
         return _PLACEHOLDER.sub(lambda m: self._by_token.get(m.group(0), m.group(0)), text)
 
+    def restore_json(self, text: str) -> str:
+        """Same, inside a JSON document: values are escaped so the document stays valid."""
+        def value(m):
+            v = self._by_token.get(m.group(0))
+            return m.group(0) if v is None else json.dumps(v, ensure_ascii=False)[1:-1]
+        return _PLACEHOLDER.sub(value, text)
+
     def __len__(self) -> int:
         return len(self._by_token)
 
@@ -53,8 +61,8 @@ class StreamRestorer:
 
     MAX_TOKEN = 40
 
-    def __init__(self, vault: Vault):
-        self.vault = vault
+    def __init__(self, vault: Vault, in_json: bool = False):
+        self._restore = vault.restore_json if in_json else vault.restore
         self.buf = ""
 
     def feed(self, chunk: str) -> str:
@@ -64,8 +72,55 @@ class StreamRestorer:
             ready, self.buf = self.buf[:cut], self.buf[cut:]
         else:
             ready, self.buf = self.buf, ""
-        return self.vault.restore(ready)
+        return self._restore(ready)
 
     def flush(self) -> str:
         ready, self.buf = self.buf, ""
-        return self.vault.restore(ready)
+        return self._restore(ready)
+
+
+class StreamFilter:
+    """Hides secrets in a streamed answer and puts personal data back.
+
+    A key arrives in pieces, so the last unfinished word is held until the next space. A trailing
+    "password:" is held together with its value, and an opened private key until it is closed.
+    """
+
+    MAX_HELD = 8000
+    _TAIL = re.compile(r"(?i)(?:(?:password|passwd|pwd|secret|api[_-]?key|token|пароль|құпия(?:\s+сөз)?)"
+                       r"\s*[:=]?\s*)?[\"']?\S*$")
+
+    def __init__(self, vault: Vault, secrets, action: str = "redact", restore: bool = True):
+        self.vault, self.secrets, self.action, self.restore = vault, secrets, action, restore
+        self.hidden = Vault()
+        self.kinds: set[str] = set()
+        self.buf = ""
+
+    def _release(self, upto: int) -> str:
+        found = [] if self.action == "off" else self.secrets.scan(self.buf)
+        # never cut a secret in half
+        for f in found:
+            if f.start < upto < f.end:
+                upto = f.start
+        found = [f for f in found if f.end <= upto]
+        ready, self.buf = self.buf[:upto], self.buf[upto:]
+        self.kinds |= {f.kind for f in found}
+        if found and self.action in ("redact", "block"):
+            ready = self.hidden.redact(ready, found)
+        return self.vault.restore(ready) if self.restore else ready
+
+    def feed(self, chunk: str) -> str:
+        self.buf += chunk
+        if len(self.buf) > self.MAX_HELD:
+            return self._release(len(self.buf))
+        upto = self._TAIL.search(self.buf).start()
+        key = self.buf.rfind("-----BEGIN")
+        if key != -1:
+            rest = self.buf[key:]
+            maybe_key = "PRIVATE KEY" in rest[:50] or len(rest) < 50
+            if maybe_key and not re.search(r"-----END [A-Z ]*-----", rest):
+                upto = min(upto, key)
+        return self._release(upto)
+
+    def flush(self) -> str:
+        return self._release(len(self.buf))

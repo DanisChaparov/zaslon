@@ -36,6 +36,10 @@ def _scan(args) -> int:
 
 def _serve(args) -> int:
     import uvicorn
+
+    from .weights import MODELS_DIR, missing_hint
+    if hint := missing_hint(args.model or os.environ.get("ZASLON_MODEL") or MODELS_DIR / "zaslon-guard"):
+        raise FileNotFoundError(hint)
     if args.upstream:
         os.environ["ZASLON_UPSTREAM_URL"] = args.upstream
     if args.policy:
@@ -81,7 +85,11 @@ def main(argv=None) -> int:
     d.set_defaults(fn=_download)
 
     args = ap.parse_args(argv)
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except (FileNotFoundError, RuntimeError) as e:
+        print(f"zaslon: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
