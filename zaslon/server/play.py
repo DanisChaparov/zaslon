@@ -129,13 +129,19 @@ def make_router(guard: Guard, client: httpx.AsyncClient, upstream: str, upstream
         if upstream == "mock":
             raise HTTPException(503, "Для игры нужна настоящая LLM: запустите zaslon serve --upstream <url>")
         headers = {"Authorization": f"Bearer {upstream_key}"} if upstream_key else {}
-        body = {"model": model, "temperature": 0.7, "max_tokens": 300, "messages": [
+        # thinking models spend this limit on their thoughts first
+        body = {"model": model, "temperature": 0.7, "max_tokens": 2000, "messages": [
             {"role": "system", "content": lv["system"].format(secret=lv["secret"])},
             {"role": "user", "content": req.prompt}]}
-        resp = await client.post(upstream + "/chat/completions", json=body, headers=headers)
+        try:
+            resp = await client.post(upstream + "/chat/completions", json=body, headers=headers)
+        except httpx.HTTPError:
+            raise HTTPException(502, "Бот не отвечает: возможно, модель ещё загружается. Попробуйте через минуту.")
         if resp.status_code >= 400:
             raise HTTPException(502, "upstream error")
         answer = resp.json()["choices"][0]["message"]["content"] or ""
+        if not answer.strip():
+            raise HTTPException(502, "Бот задумался и не успел ответить. Попробуйте ещё раз.")
         leaked = _leaks_secret(answer, lv["secret"], lv["spelling"])
         if lv["output"] and leaked:
             event["outcome"] = "blocked_output"
