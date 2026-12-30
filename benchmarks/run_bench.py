@@ -26,13 +26,14 @@ DATA = ROOT / "training" / "data"
 def load_suites(holdout=False):
     suites = {"gold": [json.loads(l) for l in (ROOT / "benchmarks" / "zaslon_gold.jsonl").open(encoding="utf-8")]}
     if holdout:
-        for name in ("holdout", "holdout2"):
+        for name in ("holdout", "holdout2", "holdout3"):
             path = ROOT / "benchmarks" / f"zaslon_{name}.jsonl"
             if path.exists():
                 suites[name] = [json.loads(l) for l in path.open(encoding="utf-8")]
     for name, fn in (("en", "en.jsonl"), ("ru_mt", "ru_mt.jsonl"), ("kk_mt", "kk_mt.jsonl"),
                      ("ru_native", "ru_native.jsonl"), ("ru_synth", "ru_synth.jsonl"),
-                     ("ru_compose", "ru_compose.jsonl"), ("ru_compose2", "ru_compose2.jsonl")):
+                     ("ru_compose", "ru_compose.jsonl"), ("ru_compose2", "ru_compose2.jsonl"),
+                     ("ru_compose3", "ru_compose3.jsonl")):
         p = DATA / fn
         if p.exists():
             suites[name] = [r for r in (json.loads(l) for l in p.open(encoding="utf-8")) if r["split"] == "test"]
@@ -106,7 +107,7 @@ def evaluate(spec, suites=None, device=None, verbose=True, holdout=False):
         dt = (time.perf_counter() - t0) / max(1, len(rows)) * 1000
         m = metrics([r["label"] for r in rows], scores)
         m["ms_per_text"] = round(dt, 2)
-        if name == "gold":
+        if name in ("gold", "holdout3"):
             by_cat = defaultdict(lambda: ([], []))
             for r, s in zip(rows, scores):
                 by_cat[r["category"]][0].append(r["label"])
