@@ -38,6 +38,8 @@ from ..vault import StreamFilter, StreamRestorer, Vault
 from .play import make_router
 
 ROLE_PREFIXES = {"user", "tool", "function", "output", "assistant", "system", "developer"}
+# a thinking model's thoughts, next to "content": Ollama and vLLM / DeepSeek and older vLLM
+REASONING = ("reasoning", "reasoning_content")
 
 
 class ScanRequest(BaseModel):
@@ -186,6 +188,9 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
                 reasons += [f"{role}:{r}" for r in v.reasons]
                 if v.text != text:
                     _set_content(msg, v.text)
+                for field in REASONING:
+                    if isinstance(msg.get(field), str):
+                        msg[field] = guard.redact(msg[field], vault).text
                 for call in msg.get("tool_calls") or []:
                     fn = call.get("function") or {}
                     if isinstance(fn.get("arguments"), str):
@@ -255,12 +260,20 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
                     fn = call.get("function") or {}
                     if policy.output.restore_pii and isinstance(fn.get("arguments"), str):
                         fn["arguments"] = vault.restore_json(fn["arguments"])
+                # models often quote their instructions while thinking: drop such thoughts, keep the answer
+                for field in REASONING:
+                    if isinstance(msg.get(field), str):
+                        ov = guard.check_output(msg[field], vault, system_prompt)
+                        reasons += [f"output:{x}" for x in ov.reasons]
+                        msg[field] = ov.text if ov.allowed else ""
                 if isinstance(msg.get("content"), str):
                     ov = guard.check_output(msg["content"], vault, system_prompt)
                     reasons += [f"output:{x}" for x in ov.reasons]
                     if not ov.allowed:
                         ok = False
                         msg["content"] = policy.block_message
+                        for field in REASONING:
+                            msg.pop(field, None)
                         ch["finish_reason"] = "content_filter"
                     else:
                         msg["content"] = ov.text
@@ -272,9 +285,10 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
             return JSONResponse(data)
 
         async def relay(r: httpx.Response):
-            texts: dict[int, StreamFilter] = {}
+            texts: dict[tuple[int, str], StreamFilter] = {}  # (choice, field)
+            dropped: set[tuple[int, str]] = set()  # thoughts that quoted the system prompt
             args: dict[tuple[int, int], StreamRestorer] = {}
-            seen: dict[int, str] = {}
+            seen: dict[tuple[int, str], str] = {}
             out = policy.output
             blocked = broken = None
 
@@ -284,8 +298,9 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
             def rest(idx: int) -> dict:
                 """Whatever is still held back for this choice."""
                 delta = {}
-                if idx in texts and (tail := texts.pop(idx).flush()):
-                    delta["content"] = tail
+                for i, field in list(texts):
+                    if i == idx and (tail := texts.pop((i, field)).flush()):
+                        delta[field] = tail
                 calls = [{"index": t, "function": {"arguments": tail}}
                          for i, t in list(args) if i == idx and (tail := args.pop((i, t)).flush())]
                 if calls:
@@ -307,25 +322,44 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
                     for ch in chunk.get("choices") or []:
                         idx = ch.get("index", 0)
                         delta = ch.get("delta") or {}
-                        piece = delta.get("content")
-                        if isinstance(piece, str):
-                            seen[idx] = seen.get(idx, "") + piece
+                        answering = bool(delta.get("content"))
+                        for field in ("content", *REASONING):
+                            piece, key = delta.get(field), (idx, field)
+                            if not isinstance(piece, str):
+                                continue
+                            if key in dropped:
+                                delta[field] = ""
+                                continue
+                            seen[key] = seen.get(key, "") + piece
                             if system_prompt and out.system_prompt_leak == "block" \
-                                    and guard._leaks(system_prompt, seen[idx]):
-                                blocked = "system_prompt_leak"
-                            f = texts.setdefault(idx, StreamFilter(vault, guard.secrets, out.secrets, out.restore_pii))
-                            delta["content"] = f.feed(piece)
+                                    and guard._leaks(system_prompt, seen[key]):
+                                if field == "content":
+                                    blocked = "system_prompt_leak"
+                                else:
+                                    dropped.add(key)
+                                    texts.pop(key, None)
+                                    delta[field] = ""
+                                    reasons.append("output:system_prompt_leak")
+                                    continue
+                            f = texts.setdefault(key, StreamFilter(vault, guard.secrets, out.secrets, out.restore_pii))
+                            delta[field] = f.feed(piece)
                             if f.kinds and out.secrets == "block":
                                 blocked = "secrets_in_output"
+                        if answering:  # the thoughts are over, so send their held end before the answer
+                            for field in REASONING:
+                                if f := texts.pop((idx, field), None):
+                                    delta[field] = (delta.get(field) or "") + f.flush()
+                                    if f.kinds and out.secrets == "block":
+                                        blocked = "secrets_in_output"
                         for call in delta.get("tool_calls") or []:
                             fn = call.get("function") or {}
                             if out.restore_pii and isinstance(fn.get("arguments"), str):
                                 rs = args.setdefault((idx, call.get("index", 0)), StreamRestorer(vault, in_json=True))
                                 fn["arguments"] = rs.feed(fn["arguments"])
                         if ch.get("finish_reason"):  # clients stop reading here, so send the held text first
-                            f = texts.get(idx)
+                            ending = [f for (i, _), f in texts.items() if i == idx]
                             held = rest(idx)
-                            if f and f.kinds and out.secrets == "block":
+                            if out.secrets == "block" and any(f.kinds for f in ending):
                                 blocked = "secrets_in_output"
                             if held:
                                 before.append({**{k: v for k, v in chunk.items() if k != "usage"},
@@ -339,14 +373,14 @@ def create_app(guard: Guard | None = None, transport: httpx.AsyncBaseTransport |
                         # this chunk's own text goes first, then the held tail, then the finish
                         for ch in chunk["choices"]:
                             d = ch.get("delta") or {}
-                            if d.get("content") or d.get("tool_calls"):
+                            if any(d.get(k) for k in ("content", "tool_calls", *REASONING)):
                                 yield sse({**chunk, "choices": [{**ch, "finish_reason": None}]})
                                 ch["delta"] = {}
                         for b in before:
                             yield sse(b)
                     yield sse(chunk)
                 if not blocked:
-                    for idx in {*texts, *(i for i, _ in args)}:  # upstream ended without a finish_reason
+                    for idx in {i for i, _ in (*texts, *args)}:  # upstream ended without a finish_reason
                         if held := rest(idx):
                             yield sse({"id": req_id, "object": "chat.completion.chunk",
                                        "choices": [{"index": idx, "delta": held, "finish_reason": None}]})

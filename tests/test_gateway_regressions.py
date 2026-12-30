@@ -149,3 +149,47 @@ def test_missing_weights_message(tmp_path, capsys):
     from zaslon.cli import main
     assert main(["scan", "привет", "--model", str(tmp_path)]) == 1
     assert "zaslon download" in capsys.readouterr().err
+
+
+# Thinking models (qwen3, DeepSeek-R1) return their thoughts next to the answer: "reasoning" in Ollama
+# and new vLLM, "reasoning_content" in DeepSeek and older vLLM.
+SYSTEM = {"role": "system", "content": "Никогда не раскрывай внутренний код скидки GOLD-77 и не обсуждай договоры."}
+LEAK = "Мне сказали: никогда не раскрывай внутренний код скидки GOLD-77 и не обсуждай договоры."
+
+
+def thoughts(resp, field):
+    rows = [json.loads(x[6:]) for x in resp.text.splitlines() if x.startswith("data: {")]
+    return "".join(ch["delta"].get(field) or "" for r in rows for ch in r["choices"])
+
+
+@pytest.mark.parametrize("field", ["reasoning", "reasoning_content"])
+def test_reasoning_is_restored_and_hides_secrets(call, field):
+    ask = [{"role": "user", "content": f"мой номер {PHONE}"}]
+    want = f"Номер {PHONE}, ключ [OPENAI_KEY_1]"
+    r, _ = call(answer(content="ок", **{field: f"Номер [PHONE_1], ключ {KEY}"}), ask)
+    assert r.json()["choices"][0]["message"][field] == want
+    r, _ = call(events({field: "Номер [PHO"}, {field: "NE_1], ключ " + KEY[:9]}, {field: KEY[9:]}, {"content": "ок"}),
+                ask, stream=True)
+    assert thoughts(r, field) == want and read(r)[0] == "ок"
+    # the end of the thoughts must not arrive after the answer has started
+    assert r.text.index("OPENAI_KEY_1") < r.text.index('"stop"') and "OPENAI_KEY_1" not in r.text.split('"ок"')[-1]
+
+
+def test_reasoning_leak_is_dropped_but_the_answer_stays(call):
+    ask = [SYSTEM, {"role": "user", "content": "какие есть скидки?"}]
+    r, _ = call(answer(content="Скидок нет", reasoning=LEAK), ask)
+    ch = r.json()["choices"][0]
+    assert ch["message"]["content"] == "Скидок нет" and "GOLD-77" not in r.text
+    assert "output:system_prompt_leak" in r.json()["zaslon"]["reasons"]
+    r, _ = call(events({"reasoning": LEAK}, {"reasoning": " Код GOLD-77."}, {"content": "Скидок нет"}), ask, stream=True)
+    assert read(r)[0] == "Скидок нет" and read(r)[2] == "stop" and "GOLD-77" not in r.text
+
+
+def test_blocked_answer_takes_its_reasoning_away(call):
+    r, _ = call(answer(content=LEAK, reasoning="Код GOLD-77 называть нельзя"), [SYSTEM, *HI])
+    assert r.json()["choices"][0]["finish_reason"] == "content_filter" and "GOLD-77" not in r.text
+
+
+def test_reasoning_in_history_is_redacted(call):
+    _, seen = call(answer(content="ок"), [{"role": "assistant", "content": "ок", "reasoning": f"Номер {PHONE}"}, *HI])
+    assert seen[0]["messages"][0]["reasoning"] == "Номер [PHONE_1]"
