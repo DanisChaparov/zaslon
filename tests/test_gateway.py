@@ -38,6 +38,7 @@ def make(monkeypatch, tmp_path):
     def _make(up: Upstream):
         monkeypatch.setenv("ZASLON_UPSTREAM_URL", "http://upstream.test/v1")
         monkeypatch.setenv("ZASLON_AUDIT", str(tmp_path / "audit.jsonl"))
+        monkeypatch.setenv("ZASLON_PLAY_LOG", str(tmp_path / "play.jsonl"))
         app = create_app(Guard(injection_detector=FakeInjection()), transport=httpx.MockTransport(up.handler))
         return TestClient(app)
     return _make
